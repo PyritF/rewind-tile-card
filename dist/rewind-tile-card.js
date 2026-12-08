@@ -2223,7 +2223,10 @@
           m.bars = { totals, names, colors, infos, targets: buckets.map(target), titles: buckets.map(title) };
           infos.forEach((inf, i) => {
             const sum = daily[i].reduce((acc, v) => acc + (v || 0), 0);
-            m.stats.push({ label: names[i], value: fmtSmart(hass, sum, inf.unit, 1), sub: tr(hass, 'per_day', { value: fmtSmart(hass, sum / n, inf.unit, 1) }) });
+            // Average over the days that have data, so a period that starts before the
+            // statistics do (for example a year) is not diluted by empty days.
+            const days = daily[i].filter((v) => v != null).length || n;
+            m.stats.push({ label: names[i], value: fmtSmart(hass, sum, inf.unit, 1), sub: tr(hass, 'per_day', { value: fmtSmart(hass, sum / days, inf.unit, 1) }) });
           });
           const best = (arr) => {
             let bi = -1;
@@ -2262,10 +2265,14 @@
             const mn = extreme(rows, coarse ? 'min' : 'mean', false);
             const avg = avgOf(pts.map((x) => x[1]));
             const when = (t) => this._pointTime(t, m);
+            // Days with data (weeks count as seven days).
+            const covered = new Set(rows.map((r) => ymd(new Date(r.start))));
+            if (liveEnd) covered.add(ymd(today));
+            const days = period === 'week' ? Math.min(n, rows.length * 7) : Math.min(n, covered.size);
             m.stats = [
               { label: kind === 'power' ? tr(hass, 'stat_peak') : tr(hass, 'stat_max'), value: fmt(mx.v), sub: when(mx.t) },
               { label: kind === 'power' ? tr(hass, 'stat_low') : tr(hass, 'stat_min'), value: fmt(mn.v), sub: when(mn.t) },
-              { label: tr(hass, 'stat_avg'), value: fmt(avg), sub: tr(hass, 'over_days', { n }) }
+              { label: tr(hass, 'stat_avg'), value: fmt(avg), sub: tr(hass, 'over_days', { n: days }) }
             ];
           }
           m.hint = tr(hass, bu === 'day' ? 'hint_cols' : 'hint_cols_period');
