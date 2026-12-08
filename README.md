@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/PyritF/rewind-tile-card)](https://github.com/PyritF/rewind-tile-card/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Sparkline tiles for Home Assistant that show a **live value**, can be **rewound to any day**, and open a **details dialog** with day, 7‑day and 30‑day views.
+Sparkline tiles for Home Assistant that show a **live value**, can be **rewound to any day**, and open a **details dialog** with day, 7‑day, 30‑day, year, all‑time and custom views.
 
 The package contains two cards:
 
@@ -24,7 +24,11 @@ The package contains two cards:
 - **Details dialog** (click a tile):
   - Day view with "show previous day" comparison.
   - 7‑ and 30‑day views: a continuous line for power and measurements, one bar per day for energy. Click a day or a bar to jump to that day.
-  - Key figures such as peak with time, average, minimum, totals, best hour and best day.
+  - **Year**: the last 12 months (the current month included), one bar per month for energy. The arrows move by 12 months.
+  - **All**: everything since the entity's statistics begin.
+  - **Custom**: pick any start and end date. The arrows move by the length of the period.
+  - Longer periods are grouped: one bar (or click area) per day up to 62 days, per week up to about half a year, per month up to three years, then per year. Click a week, month or year to view it on its own.
+  - Key figures such as peak with time, average, minimum, totals, best hour, best day and best week, month or year.
 - **Works with the Energy dashboard date picker**: switching the day in the Rewind date bar also switches Home Assistant's `energy-date-selection` card (and all energy cards that follow it), and the other way round.
 - **Animations**: the fill fades in, the line draws itself, values blur in, tiles enter in a gentle wave. Turn them off per tile; *reduce motion* in the operating system is respected.
 - **Theme aware**: built on `ha-card` and Home Assistant's theme variables, so it follows light and dark themes and works with card-mod.
@@ -35,7 +39,7 @@ The package contains two cards:
 
 - Home Assistant 2024.1 or newer.
 - The [recorder](https://www.home-assistant.io/integrations/recorder/) (enabled by default).
-- For past days and the 7/30‑day views: entities with **long-term statistics**, which means a `state_class` (`measurement`, `total` or `total_increasing`). Entities without statistics still work in live mode and for days that are still in the recorder history (10 days by default).
+- For past days and the multi-day views (7 days, 30 days, year, all, custom): entities with **long-term statistics**, which means a `state_class` (`measurement`, `total` or `total_increasing`). Entities without statistics still work in live mode and for days that are still in the recorder history (10 days by default).
 
 ## Installation
 
@@ -212,7 +216,9 @@ tap_action: more-info
 - **Energy tiles**: they use the same `change` statistics as the Energy dashboard, so the day totals match it.
 
 **Details dialog**
-- **7- and 30-day views**: hourly statistics for lines, daily statistics for bars.
+- **Lines** (power and measurements): hourly statistics up to 62 days, daily statistics up to about three years, weekly statistics beyond. With daily or weekly points, peak and low are the highest and lowest values the statistics recorded in that day or week, and the line ends with the last statistics period instead of the live value.
+- **Bars** (energy): daily statistics, added up per week, month or year for longer periods. Weeks start on Monday. A bucket that is only partly inside the period (for example the first week of a custom period) contains only the days inside it; its tooltip shows which days.
+- **All**: the first day is the first day with long-term statistics for the entity (for energy tiles with a second entity, the earlier of the two).
 - **Today in the bar views**: shown as a lighter bar with the total so far.
 
 **Sync with the Energy dashboard date picker**

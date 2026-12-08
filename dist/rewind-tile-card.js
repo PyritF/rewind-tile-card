@@ -1,7 +1,8 @@
 /*!
  * Rewind Tile Card for Home Assistant
  * Sparkline tiles with a live value that can be rewound to any day,
- * a shared date bar and a details dialog with day, 7-day and 30-day views.
+ * a shared date bar and a details dialog with day, 7-day, 30-day, year,
+ * all-time and custom views.
  *
  * https://github.com/PyritF/rewind-tile-card
  * MIT License
@@ -9,7 +10,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '0.1.1';
+  const VERSION = '0.2.0';
   const DOCS_URL = 'https://github.com/PyritF/rewind-tile-card';
   const HOUR = 3600e3;
   const DAY = 24 * HOUR;
@@ -50,9 +51,17 @@
       range_day: 'Day',
       range_7: '7 days',
       range_30: '30 days',
+      range_year: 'Year',
+      range_all: 'All',
+      range_custom: 'Custom',
       period: 'Period',
+      custom_period: 'Custom period',
+      from: 'From',
+      to: 'To',
       prev_n_days: 'Previous {n} days',
       next_n_days: 'Next {n} days',
+      prev_year: 'Previous 12 months',
+      next_year: 'Next 12 months',
       compare_prev: 'Show previous day',
       previous_day: 'Previous day',
       forecast: 'Forecast',
@@ -65,6 +74,9 @@
       stat_end: 'End of day',
       stat_best_hour: 'Best hour',
       stat_best_day: 'Best day',
+      stat_best_week: 'Best week',
+      stat_best_month: 'Best month',
+      stat_best_year: 'Best year',
       stat_net: 'Difference',
       stat_prev: 'Previous day',
       at_time: 'at {time}',
@@ -74,6 +86,9 @@
       over_days: 'over {n} days',
       hint_cols: 'Click a day to view it on its own',
       hint_bars: 'Click a bar to view that day',
+      hint_cols_period: 'Click a section to view it on its own',
+      hint_bars_period: 'Click a bar to view that period',
+      week_of: 'Week of {date}',
       so_far: '(so far)',
       show_day: 'Show {date}'
     },
@@ -107,9 +122,17 @@
       range_day: 'Tag',
       range_7: '7 Tage',
       range_30: '30 Tage',
+      range_year: 'Jahr',
+      range_all: 'Alles',
+      range_custom: 'Eigener',
       period: 'Zeitraum',
+      custom_period: 'Eigener Zeitraum',
+      from: 'Von',
+      to: 'Bis',
       prev_n_days: 'Vorherige {n} Tage',
       next_n_days: 'Nächste {n} Tage',
+      prev_year: 'Vorherige 12 Monate',
+      next_year: 'Nächste 12 Monate',
       compare_prev: 'Vortag einblenden',
       previous_day: 'Vortag',
       forecast: 'Prognose',
@@ -122,6 +145,9 @@
       stat_end: 'Tagesende',
       stat_best_hour: 'Beste Stunde',
       stat_best_day: 'Bester Tag',
+      stat_best_week: 'Beste Woche',
+      stat_best_month: 'Bester Monat',
+      stat_best_year: 'Bestes Jahr',
       stat_net: 'Differenz',
       stat_prev: 'Vortag',
       at_time: 'um {time}',
@@ -131,6 +157,9 @@
       over_days: 'über {n} Tage',
       hint_cols: 'Auf einen Tag klicken, um ihn einzeln anzusehen',
       hint_bars: 'Auf einen Balken klicken, um den Tag einzeln anzusehen',
+      hint_cols_period: 'Auf einen Abschnitt klicken, um ihn einzeln anzusehen',
+      hint_bars_period: 'Auf einen Balken klicken, um den Zeitraum einzeln anzusehen',
+      week_of: 'Woche ab {date}',
       so_far: '(bis jetzt)',
       show_day: '{date} anzeigen'
     }
@@ -211,6 +240,101 @@
   function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
   function parseYmd(s) { const p = s.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); }
   function todayYmd() { return ymd(new Date()); }
+  // First day of the month n months away from d.
+  function addMonths(d, n) { return new Date(d.getFullYear(), d.getMonth() + n, 1); }
+  // Whole days from a to b; rounding keeps it right across daylight saving changes.
+  function daysBetween(a, b) { return Math.round((startOfDay(b).getTime() - startOfDay(a).getTime()) / DAY); }
+
+  // Text for a span of days, such as "7 Nov – 6 Dec 2026".
+  function rangeText(hass, a, b) {
+    const sameYear = a.getFullYear() === b.getFullYear();
+    return fmtDate(hass, a, sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' })
+      + ' – ' + fmtDate(hass, b, { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Periods of the details dialog
+  // ---------------------------------------------------------------------------
+
+  const RANGES = ['day', '7', '30', 'year', 'all', 'custom'];
+
+  // Longer periods are drawn as one bar (or column) per week, month or year.
+  function bucketUnit(days) {
+    if (days <= 62) return 'day';
+    if (days <= 190) return 'week';
+    if (days <= 1100) return 'month';
+    return 'year';
+  }
+
+  function unitStart(d, unit) {
+    if (unit === 'week') return addDays(d, -((d.getDay() + 6) % 7));
+    if (unit === 'month') return new Date(d.getFullYear(), d.getMonth(), 1);
+    if (unit === 'year') return new Date(d.getFullYear(), 0, 1);
+    return startOfDay(d);
+  }
+
+  function unitNext(d, unit) {
+    if (unit === 'week') return addDays(d, 7);
+    if (unit === 'month') return new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    if (unit === 'year') return new Date(d.getFullYear() + 1, 0, 1);
+    return addDays(d, 1);
+  }
+
+  // Splits the days start..end (both included) into buckets. s0/s1 is the whole week, month
+  // or year (the slot on the chart), t0/t1 the part of it inside the period (t1 exclusive),
+  // i0 the index of its first day in the period and days the number of days.
+  function makeBuckets(start, end, unit) {
+    const stop = addDays(end, 1);
+    const out = [];
+    for (let s0 = unitStart(start, unit); s0 < stop; s0 = unitNext(s0, unit)) {
+      const s1 = unitNext(s0, unit);
+      const t0 = s0 < start ? start : s0;
+      const t1 = s1 > stop ? stop : s1;
+      out.push({ s0, s1, t0, t1, i0: daysBetween(start, t0), days: daysBetween(t0, t1) });
+    }
+    return out;
+  }
+
+  // Every how many buckets an axis label is shown.
+  function tickStep(unit, nb) {
+    if (unit === 'day') return nb <= 7 ? 1 : nb <= 14 ? 2 : nb <= 31 ? 5 : 7;
+    if (unit === 'month') return nb <= 13 ? 1 : Math.ceil(nb / 8);
+    if (unit === 'week') return nb <= 9 ? 1 : Math.ceil(nb / 8);
+    return Math.max(1, Math.ceil(nb / 10));
+  }
+
+  // Axis label of a bucket; withYear adds the year to a month (first label of each year).
+  function bucketLabel(hass, b, unit, nb, withYear) {
+    if (unit === 'day') return fmtDate(hass, b.t0, nb <= 7 ? { weekday: 'short', day: 'numeric' } : { day: 'numeric', month: 'numeric' });
+    if (unit === 'week') return fmtDate(hass, b.t0, { day: 'numeric', month: 'numeric' });
+    if (unit === 'month') return fmtDate(hass, b.s0, { month: 'short' }) + (withYear ? ' ' + b.s0.getFullYear() : '');
+    return String(b.s0.getFullYear());
+  }
+
+  // Full name of a bucket for tooltips; open marks the bucket that ends today.
+  function bucketTitle(hass, b, unit, open) {
+    if (unit === 'day') return fmtDate(hass, b.t0, { weekday: 'short', day: 'numeric', month: 'short' });
+    const whole = b.t0.getTime() === b.s0.getTime() && (open || b.t1.getTime() === b.s1.getTime());
+    if (whole && unit === 'month') return fmtDate(hass, b.t0, { month: 'long', year: 'numeric' });
+    if (whole && unit === 'year') return String(b.t0.getFullYear());
+    const last = addDays(b.t1, -1);
+    if (last.getTime() === b.t0.getTime()) return fmtDate(hass, b.t0, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    return rangeText(hass, b.t0, last);
+  }
+
+  // Monday of a weekly statistics row, from the middle of the row.
+  function weekOf(t) { return startOfDay(new Date(t - 3.5 * DAY + 2 * HOUR)); }
+
+  // Averages every k neighboring points into one.
+  function mergePoints(pts, k) {
+    if (k <= 1) return pts;
+    const out = [];
+    for (let i = 0; i < pts.length; i += k) {
+      const g = pts.slice(i, i + k);
+      out.push([avgOf(g.map((p) => p[0])), avgOf(g.map((p) => p[1]))]);
+    }
+    return out;
+  }
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function r2(n) { return Math.round(n * 100) / 100; }
@@ -517,6 +641,21 @@
       out.push(v != null && isFinite(v) ? v : null);
     }
     return out;
+  }
+
+  // First day with long-term statistics (for the "All" period): the first month with data,
+  // then the first day of that month.
+  async function firstStatDay(hass, info, kind, ttl) {
+    const types = kind === 'energy' ? ['change', 'state'] : ['mean'];
+    const ok = (r) => (kind === 'energy' ? r.change != null || r.state != null : r.mean != null && isFinite(r.mean));
+    const months = await getStats(hass, info.id, new Date(2000, 0, 1), new Date(), 'month', types, info.units, ttl);
+    const fm = months.find(ok);
+    if (!fm) return null;
+    const m0 = new Date(fm.start);
+    const from = addDays(new Date(m0.getFullYear(), m0.getMonth(), 1), -1);
+    const days = await getStats(hass, info.id, from, addDays(from, 34), 'day', types, info.units, ttl);
+    const fd = days.find(ok);
+    return startOfDay(new Date(fd ? fd.start : fm.start));
   }
 
   async function getForecast(hass) {
@@ -854,6 +993,13 @@
     .seg button.on { background: var(--card-background-color, #1c1c1c); color: var(--primary-text-color, #e1e1e1); box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
     .nav { display: inline-flex; align-items: center; }
     .sp { flex: 1 1 auto; }
+    .cust { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 4px 20px 2px; }
+    .cust[hidden] { display: none; }
+    .cf { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--secondary-text-color, #9e9e9e); }
+    .cf input { min-height: 38px; box-sizing: border-box; padding: 0 10px; border-radius: 10px; border: 1px solid var(--divider-color, rgba(255, 255, 255, .14));
+      background: color-mix(in srgb, var(--primary-text-color, #e1e1e1) 4%, transparent); color: var(--primary-text-color, #e1e1e1);
+      font: inherit; font-size: 14px; font-variant-numeric: tabular-nums; }
+    .cf input:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 1px; }
     .cmp { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px; border-radius: 19px; border: 1px solid var(--divider-color, rgba(255, 255, 255, .14));
       background: transparent; color: var(--secondary-text-color, #9e9e9e); font: inherit; font-size: 13px; cursor: pointer; }
     .cmp[hidden] { display: none; }
@@ -905,8 +1051,14 @@
       .wrap { align-items: flex-end; padding: 0; }
       .dlg { max-height: 94vh; border-radius: 20px 20px 0 0; }
       .chart { height: 240px; margin: 10px 12px 0; }
-      .stats, .ctl, .legend { padding-left: 12px; padding-right: 12px; }
+      .stats, .ctl, .cust, .legend { padding-left: 12px; padding-right: 12px; }
       .hint { margin-left: 0; }
+    }
+    @media (max-width: 560px) {
+      .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; box-sizing: border-box; }
+      .seg button { padding: 0 6px; }
+      .cf { flex: 1 1 140px; }
+      .cf input { flex: 1; min-width: 0; }
     }
   `;
 
@@ -1645,8 +1797,9 @@
       if (this._ready) return;
       this._ready = true;
       const o = this._opts;
-      const today = startOfDay(new Date());
-      this._state = { range: 'day', end: o.period == null ? today : parseYmd(o.period), cmp: false };
+      const day = o.period == null ? startOfDay(new Date()) : parseYmd(o.period);
+      // The dialog shows the days start..end (both included).
+      this._state = { range: 'day', start: day, end: day, cmp: false };
       this._token = 0;
       this._returnFocus = document.activeElement;
       this.attachShadow({ mode: 'open' });
@@ -1677,9 +1830,7 @@
             <div class="body">
               <div class="ctl">
                 <div class="seg" role="group" aria-label="${esc(tr(hass, 'period'))}">
-                  <button type="button" data-range="day">${esc(tr(hass, 'range_day'))}</button>
-                  <button type="button" data-range="7">${esc(tr(hass, 'range_7'))}</button>
-                  <button type="button" data-range="30">${esc(tr(hass, 'range_30'))}</button>
+                  ${RANGES.map((r) => '<button type="button" data-range="' + r + '">' + esc(tr(hass, 'range_' + r)) + '</button>').join('')}
                 </div>
                 <div class="nav">
                   <button class="iconbtn" type="button" data-action="prev"><ha-icon icon="mdi:chevron-left"></ha-icon></button>
@@ -1687,6 +1838,10 @@
                 </div>
                 <span class="sp"></span>
                 <button class="cmp" type="button" data-action="cmp"><span class="sw"></span><span>${esc(tr(hass, 'compare_prev'))}</span></button>
+              </div>
+              <div class="cust" role="group" aria-label="${esc(tr(hass, 'custom_period'))}" hidden>
+                <label class="cf"><span>${esc(tr(hass, 'from'))}</span><input type="date" class="cs" min="1970-01-01"></label>
+                <label class="cf"><span>${esc(tr(hass, 'to'))}</span><input type="date" class="ce" min="1970-01-01"></label>
               </div>
               <div class="stats"></div>
               <div class="chart"></div>
@@ -1696,11 +1851,15 @@
         </div>`;
       const $ = (s) => this.shadowRoot.querySelector(s);
       this._els = { bd: $('.bd'), dlg: $('.dlg'), body: $('.body'), period: $('.period'), ptxt: $('.ptxt'), stats: $('.stats'), chart: $('.chart'), legend: $('.legend'),
-        prev: $('[data-action="prev"]'), next: $('[data-action="next"]'), cmp: $('.cmp'), close: $('.head [data-action="close"]') };
+        prev: $('[data-action="prev"]'), next: $('[data-action="next"]'), cmp: $('.cmp'), close: $('.head [data-action="close"]'),
+        cust: $('.cust'), cs: $('.cs'), ce: $('.ce') };
       this._els.dlg.style.setProperty('--rw-color', o.color);
       this._els.dlg.style.setProperty('--rw-color2', o.color2);
+      // Native date fields follow the theme, not the operating system.
+      if (hass.themes && typeof hass.themes.darkMode === 'boolean') this._els.dlg.style.colorScheme = hass.themes.darkMode ? 'dark' : 'light';
       renderIcon(this.shadowRoot.querySelector('.ic'), hass, c, c.entity);
       this.shadowRoot.addEventListener('click', (e) => this._click(e));
+      this.shadowRoot.addEventListener('change', (e) => this._customChange(e));
       this._els.chart.addEventListener('mousemove', (e) => this._hover(e));
       this._els.chart.addEventListener('mouseleave', () => { const h = this.shadowRoot.querySelector('.hover'); if (h) h.classList.remove('on'); });
     }
@@ -1746,24 +1905,82 @@
       setTimeout(done, 340);
     }
 
+    // Number of days on screen.
+    _span() { return daysBetween(this._state.start, this._state.end) + 1; }
+
     _click(e) {
-      const t = e.target.closest('[data-action],[data-range],[data-day]');
-      if (!t) return;
+      const t = e.target.closest('[data-action],[data-range],[data-day],[data-from]');
+      if (!t || t.disabled) return;
       const st = this._state;
-      const n = st.range === 'day' ? 1 : Number(st.range);
-      const today = startOfDay(new Date());
       if (t.dataset.action === 'close') { this.close(); return; }
-      if (t.dataset.action === 'prev') { st.end = addDays(st.end, -n); this._load(true); return; }
-      if (t.dataset.action === 'next') { const nx = addDays(st.end, n); st.end = nx > today ? today : nx; this._load(true); return; }
+      if (t.dataset.action === 'prev') { this._shift(-1); return; }
+      if (t.dataset.action === 'next') { this._shift(1); return; }
       if (t.dataset.action === 'cmp') { st.cmp = !st.cmp; this._load(true); return; }
-      if (t.dataset.range) { if (st.range !== t.dataset.range) { st.range = t.dataset.range; this._load(true); } return; }
-      if (t.dataset.day) { st.range = 'day'; st.end = parseYmd(t.dataset.day); this._load(true); }
+      if (t.dataset.range) { this._setRange(t.dataset.range); return; }
+      if (t.dataset.day) { st.range = 'day'; st.start = st.end = parseYmd(t.dataset.day); this._load(true); return; }
+      // A week, month or year bar: show that period on its own.
+      if (t.dataset.from) { st.range = 'custom'; st.start = parseYmd(t.dataset.from); st.end = parseYmd(t.dataset.to); this._load(true); }
+    }
+
+    _setRange(r) {
+      const st = this._state;
+      if (st.range === r) return;
+      st.range = r;
+      if (r === 'custom') {
+        // Keep the period on screen and let the date fields change it.
+        this._renderControls();
+        this._els.cs.focus({ preventScroll: true });
+        return;
+      }
+      if (r === 'day') st.start = st.end;
+      else if (r === 'year') st.start = addMonths(st.end, -11);
+      else if (r !== 'all') st.start = addDays(st.end, -(Number(r) - 1));
+      this._load(true);
+    }
+
+    // Previous (-1) or next (1) period of the same length; the year view moves by 12 months.
+    _shift(dir) {
+      const st = this._state;
+      if (st.range === 'all') return;
+      const today = startOfDay(new Date());
+      if (st.range === 'year') {
+        st.start = addMonths(st.start, 12 * dir);
+        const end = addDays(addMonths(st.start, 12), -1);
+        st.end = end > today ? today : end;
+      } else {
+        const n = this._span();
+        st.start = addDays(st.start, dir * n);
+        st.end = addDays(st.end, dir * n);
+        if (st.end > today) { st.end = today; st.start = addDays(today, -(n - 1)); }
+      }
+      this._load(true);
+    }
+
+    _customChange(e) {
+      const t = e.target;
+      const els = this._els;
+      if ((t !== els.cs && t !== els.ce) || !t.value) return;
+      const st = this._state;
+      const today = startOfDay(new Date());
+      let d = parseYmd(t.value);
+      // Ignore half-typed years such as 0020.
+      if (!isFinite(d.getTime()) || d.getFullYear() < 1970) return;
+      if (d > today) d = today;
+      if (t === els.cs) {
+        st.start = d;
+        if (st.end < d) st.end = d;
+      } else {
+        st.end = d;
+        if (st.start > d) st.start = d;
+      }
+      st.range = 'custom';
+      this._load(true);
     }
 
     _renderControls() {
       const hass = this._hass;
       const st = this._state;
-      const n = st.range === 'day' ? 1 : Number(st.range);
+      const n = this._span();
       const today = startOfDay(new Date());
       const e = this._els;
       this.shadowRoot.querySelectorAll('[data-range]').forEach((b) => {
@@ -1771,23 +1988,68 @@
         b.classList.toggle('on', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
-      e.prev.setAttribute('aria-label', n === 1 ? tr(hass, 'prev_day') : tr(hass, 'prev_n_days', { n }));
-      e.next.setAttribute('aria-label', n === 1 ? tr(hass, 'next_day') : tr(hass, 'next_n_days', { n }));
-      e.next.disabled = st.end.getTime() >= today.getTime();
+      const all = st.range === 'all';
+      if (n === 1) {
+        e.prev.setAttribute('aria-label', tr(hass, 'prev_day'));
+        e.next.setAttribute('aria-label', tr(hass, 'next_day'));
+      } else if (st.range === 'year') {
+        e.prev.setAttribute('aria-label', tr(hass, 'prev_year'));
+        e.next.setAttribute('aria-label', tr(hass, 'next_year'));
+      } else {
+        e.prev.setAttribute('aria-label', tr(hass, 'prev_n_days', { n }));
+        e.next.setAttribute('aria-label', tr(hass, 'next_n_days', { n }));
+      }
+      e.prev.disabled = all;
+      e.next.disabled = all || st.end.getTime() >= today.getTime();
       e.cmp.hidden = n !== 1;
       e.cmp.classList.toggle('on', st.cmp);
       e.cmp.setAttribute('aria-pressed', st.cmp ? 'true' : 'false');
-      const start = addDays(st.end, -(n - 1));
       e.ptxt.textContent = n === 1
         ? fmtDate(hass, st.end, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-        : fmtDate(hass, start, { day: 'numeric', month: 'short' }) + ' – ' + fmtDate(hass, st.end, { day: 'numeric', month: 'short', year: 'numeric' });
+        : rangeText(hass, st.start, st.end);
       e.period.classList.toggle('live', n === 1 && st.end.getTime() === today.getTime());
+      const custom = st.range === 'custom';
+      e.cust.hidden = !custom;
+      if (custom) {
+        e.cs.value = ymd(st.start);
+        e.ce.value = ymd(st.end);
+        e.cs.max = ymd(today);
+        e.ce.max = ymd(today);
+      }
+    }
+
+    // First day with statistics of the entity (or of either entity), for the "All" period.
+    async _firstDay() {
+      const o = this._opts;
+      let first = null;
+      for (const inf of [o.info].concat(o.info2 ? [o.info2] : [])) {
+        const d = await firstStatDay(this._hass, inf, o.kind, 30 * 60e3);
+        if (d && (!first || d < first)) first = d;
+      }
+      return first;
     }
 
     async _load(animate) {
       const token = ++this._token;
-      this._renderControls();
+      const st = this._state;
       this._els.body.classList.add('loading');
+      if (st.range === 'all') {
+        let first = this._first;
+        if (first === undefined) {
+          try {
+            first = await this._firstDay();
+            this._first = first;
+          } catch (err) {
+            console.error('rewind-tile-card:', err);
+            first = null;
+          }
+          if (token !== this._token || this._closing) return;
+        }
+        const today = startOfDay(new Date());
+        st.end = today;
+        st.start = first && first < today ? first : addDays(today, -29);
+      }
+      this._renderControls();
       let m;
       try {
         m = await this._compute();
@@ -1813,10 +2075,10 @@
       const c = o.config;
       const st = this._state;
       const kind = o.kind;
-      const n = st.range === 'day' ? 1 : Number(st.range);
+      const n = this._span();
       const now = new Date();
       const today = startOfDay(now);
-      const start = addDays(st.end, -(n - 1));
+      const start = st.start;
       const endDay = addDays(st.end, 1);
       const liveEnd = st.end.getTime() === today.getTime();
       const end = liveEnd ? now : endDay;
@@ -1911,78 +2173,116 @@
           }
         }
       } else {
-        for (let i = 0; i < n; i++) {
-          const d = addDays(start, i);
-          const label = n === 7 ? fmtDate(hass, d, { weekday: 'short', day: 'numeric' }) : fmtDate(hass, d, { day: 'numeric', month: 'numeric' });
-          if (n === 7 || i % 5 === 0 || i === n - 1) {
-            m.xt.push({
-              t: atHour(d, 12).getTime(),
-              label,
-              short: n === 7 ? fmtDate(hass, d, { weekday: 'narrow' }) : null,
-              minor: n > 7 && i % 10 !== 0 && i !== n - 1,
-              mid: true
-            });
-          }
-          if (i > 0) m.vlines.push(d.getTime());
-        }
+        // Several days: one slot per day, or per week, month or year for longer periods.
+        const bu = bucketUnit(n);
+        const buckets = makeBuckets(start, st.end, bu);
+        const nb = buckets.length;
+        const multiYear = start.getFullYear() !== st.end.getFullYear();
+        const k = tickStep(bu, nb);
+        m.bu = bu;
+        m.buckets = buckets;
+        m.multiYear = multiYear;
+        m.dom = [buckets[0].s0.getTime(), buckets[nb - 1].s1.getTime()];
+        let shownYear = null;
+        buckets.forEach((b, i) => {
+          if (i > 0) m.vlines.push(b.s0.getTime());
+          const last = i === nb - 1;
+          if (i % k !== 0 && !(bu === 'day' && last && nb > 7)) return;
+          const year = b.s0.getFullYear();
+          const withYear = multiYear && year !== shownYear;
+          shownYear = year;
+          m.xt.push({
+            t: (b.s0.getTime() + b.s1.getTime()) / 2,
+            label: bucketLabel(hass, b, bu, nb, withYear),
+            short: bu === 'day' && nb <= 7 ? fmtDate(hass, b.t0, { weekday: 'narrow' }) : null,
+            minor: nb > 7 && (i / k) % 2 === 1 && !last,
+            mid: true
+          });
+        });
+        // Click targets: a day opens the day view, a longer bucket that period.
+        const target = (b) => (bu === 'day' ? { day: ymd(b.t0) } : { from: ymd(b.t0), to: ymd(addDays(b.t1, -1)) });
+        const title = (b, i) => bucketTitle(hass, b, bu, liveEnd && i === nb - 1);
         if (kind === 'energy') {
           const infos = [p].concat(s2 ? [s2] : []);
           const names = [o.label].concat(s2 ? [o.label2] : []);
           const colors = [o.color, o.color2];
-          const totals = [];
+          const daily = [];
           for (let i = 0; i < infos.length; i++) {
             const t = await dayTotals(hass, infos[i], start, n, ttl);
             if (liveEnd) {
               const a = await energyData(hass, infos[i], today, now, true, 60e3);
               t[n - 1] = a.total;
             }
-            totals.push(t);
+            daily.push(t);
           }
-          m.bars = { totals, names, colors, infos };
+          const totals = daily.map((t) => buckets.map((b) => {
+            let sum = null;
+            for (let j = b.i0; j < b.i0 + b.days; j++) if (t[j] != null) sum = (sum || 0) + t[j];
+            return sum;
+          }));
+          m.bars = { totals, names, colors, infos, targets: buckets.map(target), titles: buckets.map(title) };
           infos.forEach((inf, i) => {
-            const sum = totals[i].reduce((acc, v) => acc + (v || 0), 0);
+            const sum = daily[i].reduce((acc, v) => acc + (v || 0), 0);
             m.stats.push({ label: names[i], value: fmtSmart(hass, sum, inf.unit, 1), sub: tr(hass, 'per_day', { value: fmtSmart(hass, sum / n, inf.unit, 1) }) });
           });
-          let bi = -1;
-          totals[0].forEach((v, i) => { if (v != null && (bi < 0 || v > totals[0][bi])) bi = i; });
-          if (bi >= 0) m.stats.push({ label: tr(hass, 'stat_best_day') + (s2 ? ' · ' + names[0] : ''), value: fmtSmart(hass, totals[0][bi], unit, 1), sub: fmtDate(hass, addDays(start, bi), { weekday: 'short', day: 'numeric', month: 'short' }) });
-          if (!totals[0].some((v) => v != null)) m.msg = tr(hass, 'no_stats');
-          m.hint = tr(hass, 'hint_bars');
-        } else {
-          const rows = await getStats(hass, p.id, start, end, 'hour', ['mean', 'min', 'max'], p.units, ttl);
-          let pts = rows.filter((r) => r.mean != null && isFinite(r.mean)).map((r) => [(r.start + r.end) / 2, r.mean]);
-          if (n > 7) {
-            const merged = [];
-            for (let i = 0; i < pts.length; i += 2) {
-              const a = pts[i];
-              const b = pts[i + 1];
-              merged.push(b ? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] : a);
-            }
-            pts = merged;
+          const best = (arr) => {
+            let bi = -1;
+            arr.forEach((v, i) => { if (v != null && (bi < 0 || v > arr[bi])) bi = i; });
+            return bi;
+          };
+          const suffix = s2 ? ' · ' + names[0] : '';
+          const bd = best(daily[0]);
+          if (bd >= 0) m.stats.push({ label: tr(hass, 'stat_best_day') + suffix, value: fmtSmart(hass, daily[0][bd], unit, 1), sub: fmtDate(hass, addDays(start, bd), { weekday: 'short', day: 'numeric', month: 'short', year: multiYear ? 'numeric' : undefined }) });
+          if (bu !== 'day') {
+            const bb = best(totals[0]);
+            if (bb >= 0) m.stats.push({ label: tr(hass, 'stat_best_' + bu) + suffix, value: fmtSmart(hass, totals[0][bb], unit, 1), sub: title(buckets[bb], bb) });
           }
-          const cur = liveEnd ? stateValue(hass, p) : null;
+          if (!daily[0].some((v) => v != null)) m.msg = tr(hass, 'no_stats');
+          m.hint = tr(hass, bu === 'day' ? 'hint_bars' : 'hint_bars_period');
+        } else {
+          // Hourly points up to 62 days (averaged in pairs or more above a week), then daily, then weekly.
+          const period = n <= 62 ? 'hour' : (n <= 1100 ? 'day' : 'week');
+          const rows = await getStats(hass, p.id, start, end, period, ['mean', 'min', 'max'], p.units, ttl);
+          let pts = rows.filter((r) => r.mean != null && isFinite(r.mean)).map((r) => [(r.start + r.end) / 2, r.mean]);
+          if (period === 'hour' && n > 7) pts = mergePoints(pts, n <= 31 ? 2 : Math.ceil(n / 15));
+          // The live value only continues hourly lines; next to daily means it would look like a jump.
+          const cur = liveEnd && period === 'hour' ? stateValue(hass, p) : null;
           if (cur != null && pts.length) pts.push([now.getTime(), cur]);
           m.series.push({ pts, color: 'var(--rw-color)', label: o.name, area: true, fmt });
-          for (let i = 0; i < n; i++) {
-            const d = addDays(start, i);
-            m.cols.push({ t0: d.getTime(), t1: addDays(d, 1).getTime(), day: ymd(d), label: tr(hass, 'show_day', { date: fmtDate(hass, d, { weekday: 'long', day: 'numeric', month: 'long' }) }) });
-          }
+          m.points = period;
+          buckets.forEach((b, i) => {
+            m.cols.push(Object.assign({ t0: b.s0.getTime(), t1: b.s1.getTime(), label: tr(hass, 'show_day', { date: bu === 'day' ? fmtDate(hass, b.t0, { weekday: 'long', day: 'numeric', month: 'long' }) : title(b, i) }) }, target(b)));
+          });
           if (!pts.length) m.msg = tr(hass, 'no_stats');
           else {
-            const mx = extreme(rows, 'mean', true);
-            const mn = extreme(rows, 'mean', false);
+            // Hourly points: extremes of the means, like the line. Daily or weekly points: the
+            // highest and lowest values the statistics recorded in that day or week.
+            const coarse = period !== 'hour';
+            const mx = extreme(rows, coarse ? 'max' : 'mean', true);
+            const mn = extreme(rows, coarse ? 'min' : 'mean', false);
             const avg = avgOf(pts.map((x) => x[1]));
-            const when = (t) => fmtDate(hass, new Date(t), { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + tm(t);
+            const when = (t) => this._pointTime(t, m);
             m.stats = [
               { label: kind === 'power' ? tr(hass, 'stat_peak') : tr(hass, 'stat_max'), value: fmt(mx.v), sub: when(mx.t) },
               { label: kind === 'power' ? tr(hass, 'stat_low') : tr(hass, 'stat_min'), value: fmt(mn.v), sub: when(mn.t) },
               { label: tr(hass, 'stat_avg'), value: fmt(avg), sub: tr(hass, 'over_days', { n }) }
             ];
           }
-          m.hint = tr(hass, 'hint_cols');
+          m.hint = tr(hass, bu === 'day' ? 'hint_cols' : 'hint_cols_period');
         }
       }
       return m;
+    }
+
+    // Time of a point in the multi-day views, as precise as the points are.
+    _pointTime(t, model) {
+      const hass = this._hass;
+      const m = model || this._model;
+      const d = new Date(t);
+      const year = m && m.multiYear ? 'numeric' : undefined;
+      if (m && m.points === 'week') return tr(hass, 'week_of', { date: fmtDate(hass, weekOf(t), { day: 'numeric', month: 'short', year }) });
+      if (m && m.points === 'day') return fmtDate(hass, d, { weekday: 'short', day: 'numeric', month: 'short', year });
+      return fmtDate(hass, d, { weekday: 'short', day: 'numeric', month: 'short', year }) + ', ' + fmtTime(hass, t);
     }
 
     _render() {
@@ -2033,33 +2333,37 @@
       html += '<svg class="lines" viewBox="0 0 ' + DW + ' ' + DH + '" preserveAspectRatio="none" role="img" aria-label="' + esc(this._opts.name + ', ' + e.ptxt.textContent) + '">';
       m.series.forEach((s) => { html += '<path class="ln' + (s.dotted ? ' dot' : (s.dashed ? ' dash' : '')) + '" style="stroke:' + s.color + '" d="' + linePath(s.xy, 1, DH) + '"></path>'; });
       html += '</svg>';
+      const span = (m.dom[1] - m.dom[0]) || 1;
+      const targetAttrs = (tg) => (tg.day ? ' data-day="' + tg.day + '"' : ' data-from="' + tg.from + '" data-to="' + tg.to + '"');
       m.cols.forEach((col) => {
-        const l = (col.t0 - m.dom[0]) / (m.dom[1] - m.dom[0]) * 100;
-        const w = (col.t1 - col.t0) / (m.dom[1] - m.dom[0]) * 100;
-        html += '<button class="col" type="button" data-day="' + col.day + '" style="left:' + pct(l) + ';width:' + pct(w) + '" aria-label="' + esc(col.label) + '"></button>';
+        const l = (col.t0 - m.dom[0]) / span * 100;
+        const w = (col.t1 - col.t0) / span * 100;
+        html += '<button class="col" type="button"' + targetAttrs(col) + ' style="left:' + pct(l) + ';width:' + pct(w) + '" aria-label="' + esc(col.label) + '"></button>';
       });
       if (m.bars && m.bars.totals) {
         const k = m.bars.totals.length;
-        const n = m.n;
-        const gw = 100 / n;
-        const bw = gw * (n <= 7 ? 0.5 : 0.72) / k;
-        for (let i = 0; i < n; i++) {
-          const d = addDays(m.start, i);
-          const part = m.liveEnd && i === n - 1;
+        const bk = m.buckets;
+        const nb = bk.length;
+        for (let i = 0; i < nb; i++) {
+          const b = bk[i];
+          const gl = (b.s0.getTime() - m.dom[0]) / span * 100;
+          const gw = (b.s1.getTime() - b.s0.getTime()) / span * 100;
+          const bw = gw * (nb <= 7 ? 0.5 : 0.72) / k;
+          const part = m.liveEnd && i === nb - 1;
           for (let j = 0; j < k; j++) {
             const v = m.bars.totals[j][i];
             if (v == null) continue;
-            const tip = fmtDate(hass, d, { weekday: 'short', day: 'numeric', month: 'short' }) + ' · ' + m.bars.names[j] + ' ' + fmtSmart(hass, v, m.bars.infos[j].unit, 1) + (part ? ' ' + tr(hass, 'so_far') : '');
-            const left = i * gw + (gw - bw * k) / 2 + j * bw;
+            const tip = m.bars.titles[i] + ' · ' + m.bars.names[j] + ' ' + fmtSmart(hass, v, m.bars.infos[j].unit, 1) + (part ? ' ' + tr(hass, 'so_far') : '');
+            const left = gl + (gw - bw * k) / 2 + j * bw;
             const height = Math.max(0, (v - yr.lo) / ((yr.hi - yr.lo) || 1) * (DH - DTOP) / DH * 100);
             const edge = left < 12 ? ' edge-l' : (left > 80 ? ' edge-r' : '');
-            html += '<button class="bar' + (part ? ' part' : '') + edge + '" type="button" data-day="' + ymd(d) + '" style="left:' + pct(left) + ';width:' + pct(bw * (k > 1 ? 0.9 : 1)) + ';height:' + pct(height)
-              + ';background:' + m.bars.colors[j] + ';animation-delay:' + (i * (n <= 7 ? 45 : 18)) + 'ms" aria-label="' + esc(tip) + '"><span class="btip">' + esc(tip) + '</span></button>';
+            html += '<button class="bar' + (part ? ' part' : '') + edge + '" type="button"' + targetAttrs(m.bars.targets[i]) + ' style="left:' + pct(left) + ';width:' + pct(bw * (k > 1 ? 0.9 : 1)) + ';height:' + pct(height)
+              + ';background:' + m.bars.colors[j] + ';animation-delay:' + (i * (nb <= 7 ? 45 : 18)) + 'ms" aria-label="' + esc(tip) + '"><span class="btip">' + esc(tip) + '</span></button>';
           }
         }
       }
       const last = s0 && s0.xy[s0.xy.length - 1];
-      const showEnd = m.liveEnd && last && !s0.shift && !m.msg;
+      const showEnd = m.liveEnd && last && !s0.shift && !m.msg && m.points !== 'day' && m.points !== 'week';
       html += '<span class="end' + (showEnd ? ' on' : '') + '" style="color:var(--rw-color);' + (last ? 'left:' + pct(last[0] / DW * 100) + ';top:' + pct(last[1] / DH * 100) : '') + '"></span>';
       html += '<div class="hover"><span class="xh"></span>' + m.series.map((_, i) => '<span class="hd hdx' + i + '"></span>').join('')
         + '<div class="tip"><span class="tip-t"></span>' + m.series.map((_, i) => '<span class="tip-r tr' + i + '"><span class="dot"></span><span></span></span>').join('') + '</div></div>';
@@ -2114,7 +2418,7 @@
         hov.querySelector('.hdx' + i).classList.remove('on');
         hov.querySelector('.tr' + i).style.display = 'none';
       });
-      hov.querySelector('.tip-t').textContent = hoverTime(this._hass, info.t, m.n === 1 ? m.start : null);
+      hov.querySelector('.tip-t').textContent = m.n === 1 ? hoverTime(this._hass, info.t, m.start) : this._pointTime(info.t, m);
       const tip = hov.querySelector('.tip');
       tip.style.left = info.left;
       tip.style.transform = info.flip ? 'translateX(calc(-100% - 12px))' : 'translateX(12px)';
