@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- Details dialog: new periods **Year** (last 12 months), **All** (since the statistics begin) and **Custom** (any start and end date), next to Day, 7 days and 30 days.
+- Longer periods are grouped by week, month or year; click a bar or section to view that period on its own.
+- New key figures: best week, month or year.
+- On phones the period buttons wrap into two rows.
+
 ## 0.1.1
 
 - Fix: a picked day was reset to today when Home Assistant recreated its energy date picker (for example right after the dashboard reloaded).
